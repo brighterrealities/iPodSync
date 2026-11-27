@@ -62,6 +62,22 @@
   .muted { color:var(--mut); }
   .chk { display:flex; align-items:center; gap:8px; margin-top:14px; }
   .chk input { width:auto; }
+  /* connection stepper: discrete connect -> mount stages (no gaugeable %, so a stepper) */
+  .steps { display:flex; margin:0 0 16px; }
+  .step { flex:1; display:flex; flex-direction:column; align-items:center; gap:6px;
+          position:relative; color:var(--mut); font-size:11px; text-align:center; }
+  .step + .step::before { content:""; position:absolute; top:6px; left:-50%; width:100%;
+          height:2px; background:var(--line); z-index:0; }
+  .step.done + .step::before { background:var(--ok); }
+  .sdot { width:14px; height:14px; border-radius:50%; background:var(--card);
+          border:2px solid var(--line); z-index:1; }
+  .step.done .sdot { background:var(--ok); border-color:var(--ok); }
+  .step.done .slabel { color:var(--fg); }
+  .step.active .sdot { background:var(--accent); border-color:var(--accent);
+          animation:pulse 1.3s ease-in-out infinite; }
+  .step.active .slabel { color:var(--fg); font-weight:600; }
+  @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent); }
+                     50% { box-shadow:0 0 0 7px transparent; } }
 </style>
 </head>
 <body>
@@ -74,6 +90,11 @@
 
   <div class="card">
     <h2>Status</h2>
+    <div id="connsteps" class="steps">
+      <div class="step" data-i="0"><span class="sdot"></span><span class="slabel">Waiting for iPod</span></div>
+      <div class="step" data-i="1"><span class="sdot"></span><span class="slabel">Disk mode</span></div>
+      <div class="step" data-i="2"><span class="sdot"></span><span class="slabel">Mounted</span></div>
+    </div>
     <div class="row">
       <div class="stat"><div class="v" id="s-tracks">—</div><div class="l">iPod tracks</div></div>
       <div class="stat"><div class="v" id="s-free">—</div><div class="l">Free space</div></div>
@@ -147,6 +168,17 @@ async function saveSettings(){
   await fetch("/api/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   $("#btn-save").textContent="Saved ✓"; setTimeout(()=>$("#btn-save").textContent="Save settings",1200);
 }
+function setConnSteps(s){
+  // stage: 0 waiting for the iPod, 1 in disk mode (partition visible, mounting), 2 mounted.
+  // mounted => every step done (no pulse); otherwise the current stage pulses.
+  const stage = s.mounted ? 2 : (s.partition_present ? 1 : 0);
+  document.querySelectorAll("#connsteps .step").forEach(el => {
+    const i = +el.dataset.i;
+    el.classList.remove("done", "active");
+    if(s.mounted || i < stage) el.classList.add("done");
+    else if(i === stage) el.classList.add("active");
+  });
+}
 async function refreshStatus(){
   try{
     const s = await (await fetch("/api/status")).json();
@@ -155,6 +187,7 @@ async function refreshStatus(){
       s.mounted ? "iPod mounted"
       : s.ejected ? "ejected — safe to unplug"
       : (s.partition_present ? "connected, not mounted" : "not connected");
+    setConnSteps(s);
     $("#btn-eject").style.display = s.mounted ? "" : "none";
     $("#btn-mount").style.display = (!s.mounted && s.partition_present) ? "" : "none";
     $("#f-detected").value = s.device || "(none)";
