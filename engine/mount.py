@@ -24,10 +24,25 @@ class MountError(RuntimeError):
 
 def find_partition(label: str = "IPOD") -> str:
     """Resolve the iPod partition by FAT label, so the device node (/dev/sdX1) can
-    change across replugs without breaking anything. Returns "" if not present."""
+    change across replugs without breaking anything. Returns "" if not present.
+
+    Prefer the udev by-label symlink, but fall back to blkid: for a hot-plugged device
+    the symlink can lag behind the partition node appearing (or be left dangling after a
+    removal), so blkid catches the connect sooner and more reliably. os.path.exists on a
+    dangling symlink is False, so a stale link never produces a false positive."""
     by_label = f"/dev/disk/by-label/{label}"
     if os.path.exists(by_label):
         return os.path.realpath(by_label)
+    try:
+        out = subprocess.run(
+            ["blkid", "-L", label], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, timeout=5,
+        )
+        dev = out.stdout.strip()
+        if dev and os.path.exists(dev):
+            return dev
+    except (OSError, subprocess.SubprocessError):
+        pass
     return ""
 
 
