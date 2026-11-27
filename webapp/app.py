@@ -183,7 +183,7 @@ def _device_watcher() -> None:
     global _EJECT_HOLD
     armed = not bool(resolve_devices(load_settings())[0])
     while True:
-        time.sleep(5)
+        time.sleep(2)   # poll interval: how fast a connect is detected and mounted
         try:
             s = load_settings()
             part, _dev = resolve_devices(s)

@@ -242,7 +242,7 @@ $("#btn-sync").onclick=()=>startJob(false);
 loadSettings(); refreshStatus();
 // Keep connection status live even while a sync is polling the event stream — the two are
 // independent, and refreshStatus's restart-polling branch is guarded by !polling.
-setInterval(refreshStatus, 4000);
+setInterval(refreshStatus, 2000);
 </script>
 </body>
 </html>
