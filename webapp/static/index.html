@@ -25,9 +25,13 @@
   header { position:sticky; top:0; z-index:5; background:var(--bg);
            padding: calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
                     10px calc(16px + env(safe-area-inset-left));
-           border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; }
+           border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0; font-weight:650; }
   header button { padding:6px 12px; }
+  /* connection stepper lives in the header: push it right, keep it compact, no card margin */
+  header #connsteps { margin:0 0 0 auto; flex:0 1 330px; min-width:180px; }
+  header #connsteps .step { font-size:10px; }
+  header #connsteps .slabel { white-space:nowrap; }
   .wrap { max-width:920px; margin:0 auto;
           padding: 12px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left));
           display:grid; gap:12px; }
@@ -82,7 +86,11 @@
 </head>
 <body>
 <header><span style="font-size:20px">🎵</span><h1>iPodSync</h1>
-  <span id="conn" class="pill" style="margin-left:auto"><span class="dot"></span><span>checking…</span></span>
+  <div id="connsteps" class="steps">
+    <div class="step" data-i="0"><span class="sdot"></span><span class="slabel">Waiting for iPod</span></div>
+    <div class="step" data-i="1"><span class="sdot"></span><span class="slabel">Disk mode</span></div>
+    <div class="step" data-i="2"><span class="sdot"></span><span class="slabel">Mounted</span></div>
+  </div>
   <button id="btn-reconnect" style="display:none">Reconnect</button>
   <button id="btn-mount" style="display:none">Mount</button>
   <button id="btn-eject">Eject</button>
@@ -91,11 +99,6 @@
 
   <div class="card">
     <h2>Status</h2>
-    <div id="connsteps" class="steps">
-      <div class="step" data-i="0"><span class="sdot"></span><span class="slabel">Waiting for iPod</span></div>
-      <div class="step" data-i="1"><span class="sdot"></span><span class="slabel">Disk mode</span></div>
-      <div class="step" data-i="2"><span class="sdot"></span><span class="slabel">Mounted</span></div>
-    </div>
     <div class="row">
       <div class="stat"><div class="v" id="s-tracks">—</div><div class="l">iPod tracks</div></div>
       <div class="stat"><div class="v" id="s-free">—</div><div class="l">Free space</div></div>
@@ -171,9 +174,12 @@ async function saveSettings(){
 }
 function setConnSteps(s){
   // stage: 0 waiting for the iPod, 1 in disk mode (partition visible, mounting), 2 mounted.
-  // mounted => every step done (no pulse); otherwise the current stage pulses.
+  // mounted => every step done (no pulse); otherwise the current stage pulses. When the
+  // iPod is ejected-but-reconnectable, relabel stage 0 so it reads "Ejected", not "Waiting".
+  const steps = [...document.querySelectorAll("#connsteps .step")];
+  steps[0].querySelector(".slabel").textContent = s.reconnectable ? "Ejected" : "Waiting for iPod";
   const stage = s.mounted ? 2 : (s.partition_present ? 1 : 0);
-  document.querySelectorAll("#connsteps .step").forEach(el => {
+  steps.forEach(el => {
     const i = +el.dataset.i;
     el.classList.remove("done", "active");
     if(s.mounted || i < stage) el.classList.add("done");
@@ -183,11 +189,6 @@ function setConnSteps(s){
 async function refreshStatus(){
   try{
     const s = await (await fetch("/api/status")).json();
-    const c=$("#conn"); c.querySelector(".dot").className="dot "+(s.mounted?"ok":(s.partition_present?"warn":"err"));
-    c.querySelector("span:last-child").textContent =
-      s.mounted ? "iPod mounted"
-      : s.ejected ? "ejected — safe to unplug"
-      : (s.partition_present ? "connected, not mounted" : "not connected");
     setConnSteps(s);
     $("#btn-eject").style.display = s.mounted ? "" : "none";
     $("#btn-mount").style.display = (!s.mounted && s.partition_present) ? "" : "none";
