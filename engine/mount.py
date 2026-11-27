@@ -73,11 +73,31 @@ def partition_present(partition: str) -> bool:
     return os.path.exists(partition)
 
 
+def _mount_source_present(mountpoint: str) -> bool:
+    """Whether the device backing an existing mount still exists (False => stale mount)."""
+    mp = os.path.realpath(mountpoint)
+    try:
+        with open("/proc/mounts") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and os.path.realpath(parts[1]) == mp:
+                    return os.path.exists(parts[0])
+    except OSError:
+        pass
+    return True
+
+
 def mount_ipod(partition: str, mountpoint: str) -> bool:
     """Mount the iPod partition. Returns True if a mount was performed,
     False if it was already mounted. Raises MountError on failure."""
     if is_mounted(mountpoint):
-        return False
+        # A stale mount can linger if the device vanished while mounted (e.g. a race during
+        # eject): the mountpoint is listed but its source device is gone. Lazy-unmount it so
+        # we can mount the real device, rather than reporting a false "already mounted".
+        if not _mount_source_present(mountpoint):
+            subprocess.run(["umount", "-l", mountpoint], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            return False
     if not partition_present(partition):
         raise MountError(f"partition {partition} not present (is the iPod connected?)")
     os.makedirs(mountpoint, exist_ok=True)
@@ -122,9 +142,17 @@ def eject_ipod(mountpoint: str, device: str = "") -> dict:
     return {"unmounted": unmounted, "ejected_via": ejected_via}
 
 
+def _read(path: str) -> str:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def _usb_device_dir(device: str) -> str:
     """Map a whole-disk node (/dev/sdX) to its USB device's sysfs dir, e.g.
-    /sys/bus/usb/devices/1-6 — the node that carries `remove`. Walks up from the block
+    /sys/bus/usb/devices/1-6 — the node that carries `authorized`. Walks up from the block
     device past the SCSI host and USB interface (1-6:1.0, has a ':') to the first ancestor
     that is a real USB device (has `idVendor`). Returns "" if not a USB-backed disk."""
     blk = os.path.join("/sys/block", os.path.basename(device))
@@ -138,11 +166,52 @@ def _usb_device_dir(device: str) -> str:
     return ""
 
 
-def _eject_device(device: str) -> str:
-    """Return the iPod to its menu via a USB logical remove (`echo 1 > <usbdev>/remove`).
+def _iter_usb_devices() -> "list[str]":
+    """Sysfs dirs of real USB devices (not root hubs 'usbN' or interfaces '1-6:1.0')."""
+    base = "/sys/bus/usb/devices"
+    out = []
+    try:
+        for name in os.listdir(base):
+            if name.startswith("usb") or ":" in name:
+                continue
+            out.append(os.path.join(base, name))
+    except OSError:
+        pass
+    return out
 
-    This cascades to the child SCSI disk, so /dev/sdX disappears and the firmware leaves
-    disk mode. Needs host /sys mounted writable (the container's own /sys is read-only).
+
+def find_ejected_ipod() -> str:
+    """Sysfs dir of a deauthorized iPod USB device (authorized=0), ready to re-enable.
+    "" if none — e.g. the iPod is active, or was physically unplugged after eject."""
+    for d in _iter_usb_devices():
+        if "ipod" in _read(os.path.join(d, "product")).lower() and _read(os.path.join(d, "authorized")) == "0":
+            return d
+    return ""
+
+
+def reconnect_ipod() -> dict:
+    """Re-enable a deauthorized iPod (`echo 1 > <usbdev>/authorized`) so it re-enters disk
+    mode without a physical replug. Pairs with the deauthorize-based eject."""
+    d = find_ejected_ipod()
+    if not d:
+        raise MountError("no ejected iPod to reconnect (physically replug it)")
+    authf = os.path.join(d, "authorized")
+    try:
+        with open(authf, "w") as f:
+            f.write("1\n")
+    except OSError as e:
+        raise MountError(f"reconnect failed at {authf}: {e}")
+    return {"reconnected": True, "device": os.path.basename(d)}
+
+
+def _eject_device(device: str) -> str:
+    """Return the iPod to its menu by DEAUTHORIZING its USB device (`echo 0 > authorized`).
+
+    This iPod ignores every SCSI eject, and a USB `remove` works but is irreversible — the
+    device is gone until a physical replug. Deauthorize is the reversible equivalent: it
+    drops the block device and returns the iPod to its menu just the same, but the USB
+    device struct persists with authorized=0, so reconnect_ipod() can bring it back in
+    software. Needs host /sys mounted writable (the container's own /sys is read-only).
     """
     if not os.path.exists(device):
         return "device-gone"          # already detached — nothing to do
@@ -150,11 +219,11 @@ def _eject_device(device: str) -> str:
     if not usb_dir:
         raise MountError(f"could not find USB device for {device} (not a USB disk?)")
     subprocess.run(["sync"], check=False)
-    remove = os.path.join(usb_dir, "remove")
+    authf = os.path.join(usb_dir, "authorized")
     try:
-        with open(remove, "w") as f:
-            f.write("1\n")
+        with open(authf, "w") as f:
+            f.write("0\n")
     except OSError as e:
         # Most likely /sys is read-only in the container — needs `-v /sys:/sys` (rw).
-        raise MountError(f"USB remove failed at {remove}: {e}")
-    return "usb-remove"
+        raise MountError(f"USB deauthorize failed at {authf}: {e}")
+    return "usb-deauthorize"

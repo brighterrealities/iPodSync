@@ -19,6 +19,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, Res
 from engine.sync import Config, run_sync
 from engine.mount import (
     mount_ipod, eject_ipod, is_mounted, find_partition, whole_disk, MountError,
+    reconnect_ipod, find_ejected_ipod,
 )
 
 CONFIG_DIR = os.environ.get("IPODSYNC_CONFIG", "/config")
@@ -165,9 +166,9 @@ def _auto_eject_after_sync(emit) -> None:
     global _EJECT_HOLD
     s = load_settings()
     _part, dev = resolve_devices(s)
+    _EJECT_HOLD = True   # set before ejecting so the watcher can't remount mid-eject
     try:
         result = eject_ipod(s["ipod"], dev)
-        _EJECT_HOLD = True
         emit({"event": "auto_eject", "result": result})
     except MountError as e:
         emit({"event": "auto_eject_failed", "message": str(e)})
@@ -244,12 +245,25 @@ def api_eject():
         raise HTTPException(409, "a sync is running; wait for it to finish before ejecting")
     s = load_settings()
     _part, dev = resolve_devices(s)
+    _EJECT_HOLD = True   # set before ejecting so the watcher can't remount mid-eject
     try:
         result = eject_ipod(s["ipod"], dev)
-        _EJECT_HOLD = True
     except MountError as e:
         raise HTTPException(400, str(e))
     return {"ejected": True, **result}
+
+
+@app.post("/api/reconnect")
+def api_reconnect():
+    """Re-enable a software-ejected (deauthorized) iPod so it re-enters disk mode without
+    a physical replug. The device watcher then mounts it."""
+    global _EJECT_HOLD
+    try:
+        result = reconnect_ipod()
+        _EJECT_HOLD = False
+    except MountError as e:
+        raise HTTPException(400, str(e))
+    return result
 
 
 @app.get("/api/status")
@@ -259,11 +273,13 @@ def status():
     mounted = is_mounted(mount)
     connected = os.path.isdir(os.path.join(mount, "iPod_Control"))
     part, _dev = resolve_devices(s)
+    reconnectable = bool(find_ejected_ipod()) if not part else False
     st: dict = {
         "connected": connected,
         "mounted": mounted,
         "partition_present": bool(part),
         "ejected": _EJECT_HOLD and not mounted,
+        "reconnectable": reconnectable,
         "device": part,
         "running": JOB.is_running(),
         "job_kind": JOB.kind,

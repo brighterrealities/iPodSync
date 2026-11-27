@@ -83,6 +83,7 @@
 <body>
 <header><span style="font-size:20px">🎵</span><h1>iPodSync</h1>
   <span id="conn" class="pill" style="margin-left:auto"><span class="dot"></span><span>checking…</span></span>
+  <button id="btn-reconnect" style="display:none">Reconnect</button>
   <button id="btn-mount" style="display:none">Mount</button>
   <button id="btn-eject">Eject</button>
 </header>
@@ -190,6 +191,7 @@ async function refreshStatus(){
     setConnSteps(s);
     $("#btn-eject").style.display = s.mounted ? "" : "none";
     $("#btn-mount").style.display = (!s.mounted && s.partition_present) ? "" : "none";
+    $("#btn-reconnect").style.display = (!s.partition_present && s.reconnectable) ? "" : "none";
     $("#f-detected").value = s.device || "(none)";
     $("#s-free").textContent = fmtBytes(s.free_bytes);
     $("#s-cap").textContent = fmtBytes(s.capacity_bytes);
@@ -262,13 +264,21 @@ async function doMount(){
 async function doEject(){
   const r=await fetch("/api/eject",{method:"POST"}); const j=await r.json().catch(()=>({}));
   if(!r.ok) alert("Eject failed: "+(j.detail||r.status));
-  else if(j.ejected_via && j.ejected_via!=="device-gone") alert("iPod ejected — safe to unplug.");
+  else if(j.ejected_via && j.ejected_via!=="device-gone") alert("iPod ejected — on its menu, safe to unplug. Use Reconnect to bring it back.");
   else if(j.unmounted) alert("iPod unmounted — safe to unplug.");
   else alert("iPod was not mounted.");
   refreshStatus();
 }
+async function doReconnect(){
+  const b=$("#btn-reconnect"); b.disabled=true;
+  const r=await fetch("/api/reconnect",{method:"POST"}); const j=await r.json().catch(()=>({}));
+  b.disabled=false;
+  if(!r.ok) alert("Reconnect failed: "+(j.detail||r.status));
+  refreshStatus();
+}
 $("#btn-save").onclick=saveSettings;
 $("#btn-mount").onclick=doMount;
+$("#btn-reconnect").onclick=doReconnect;
 $("#btn-eject").onclick=doEject;
 $("#btn-dry").onclick=()=>startJob(true);
 $("#btn-sync").onclick=()=>startJob(false);
