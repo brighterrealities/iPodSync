@@ -79,9 +79,13 @@ def eject_ipod(mountpoint: str, device: str = "") -> dict:
     """Flush, unmount, then eject so the iPod leaves disk mode and is safe to unplug.
 
     Unmounting alone leaves the iPod showing "connected / do not disconnect"; a physical
-    unplug then looks like a dirty disconnect and the iPod rebuilds on boot. Ejecting the
-    SCSI device (STOP UNIT + allow-medium-removal) tells the iPod to exit disk mode and
-    return to its menu. Returns {"unmounted": bool, "ejected_via": str|None}.
+    unplug then looks like a dirty disconnect and the iPod rebuilds on boot. On a headless
+    server the iPod's own screen ("OK to disconnect") is the only done/safe signal, so the
+    eject must return it to its menu. This iPod ignores every SCSI eject (STOP UNIT just
+    spins down; START STOP UNIT with LOEJ returns "Illegal request"), and deleting the SCSI
+    disk still leaves the firmware in disk mode because the USB device stays enumerated.
+    The one thing that works is a USB-level logical remove of the whole device, so that is
+    what we do. Returns {"unmounted": bool, "ejected_via": str|None}.
     """
     unmounted = False
     if is_mounted(mountpoint):
@@ -103,19 +107,39 @@ def eject_ipod(mountpoint: str, device: str = "") -> dict:
     return {"unmounted": unmounted, "ejected_via": ejected_via}
 
 
+def _usb_device_dir(device: str) -> str:
+    """Map a whole-disk node (/dev/sdX) to its USB device's sysfs dir, e.g.
+    /sys/bus/usb/devices/1-6 — the node that carries `remove`. Walks up from the block
+    device past the SCSI host and USB interface (1-6:1.0, has a ':') to the first ancestor
+    that is a real USB device (has `idVendor`). Returns "" if not a USB-backed disk."""
+    blk = os.path.join("/sys/block", os.path.basename(device))
+    if not os.path.exists(blk):
+        return ""
+    cur = os.path.dirname(os.path.realpath(blk))
+    while cur.startswith("/sys/") and cur != "/sys":
+        if ":" not in os.path.basename(cur) and os.path.exists(os.path.join(cur, "idVendor")):
+            return cur
+        cur = os.path.dirname(cur)
+    return ""
+
+
 def _eject_device(device: str) -> str:
-    """Send the iPod out of disk mode. Try `eject` (STOP UNIT + allow removal), then
-    fall back to `sg_start --stop`. Best-effort: raises only if all methods fail."""
+    """Return the iPod to its menu via a USB logical remove (`echo 1 > <usbdev>/remove`).
+
+    This cascades to the child SCSI disk, so /dev/sdX disappears and the firmware leaves
+    disk mode. Needs host /sys mounted writable (the container's own /sys is read-only).
+    """
     if not os.path.exists(device):
         return "device-gone"          # already detached — nothing to do
+    usb_dir = _usb_device_dir(device)
+    if not usb_dir:
+        raise MountError(f"could not find USB device for {device} (not a USB disk?)")
     subprocess.run(["sync"], check=False)
-    last = ""
-    for cmd in (["eject", device], ["sg_start", "--stop", device]):
-        try:
-            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        except FileNotFoundError:
-            continue
-        if proc.returncode == 0:
-            return cmd[0]
-        last = proc.stdout.strip()
-    raise MountError(f"eject failed: {last or 'no eject tool available'}")
+    remove = os.path.join(usb_dir, "remove")
+    try:
+        with open(remove, "w") as f:
+            f.write("1\n")
+    except OSError as e:
+        # Most likely /sys is read-only in the container — needs `-v /sys:/sys` (rw).
+        raise MountError(f"USB remove failed at {remove}: {e}")
+    return "usb-remove"

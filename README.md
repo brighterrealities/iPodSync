@@ -44,7 +44,9 @@ on **Eject**, so no host-namespace tricks are needed. It finds the iPod by FAT *
 
 This needs `CAP_SYS_ADMIN` + `seccomp=unconfined` (Docker's default seccomp blocks the
 `mount` syscall), plus `/dev` bind-mounted and a block-device cgroup rule so hot-plugged
-devices are visible and accessible.
+devices are visible and accessible. `/sys` is bind-mounted writable for eject: this iPod
+ignores every SCSI eject, so the only way to return it to its menu (the sole done/safe
+signal on a headless box) is a USB logical remove — `echo 1 > /sys/bus/usb/devices/<dev>/remove`.
 
 ## Build & run (Unraid)
 
@@ -56,7 +58,7 @@ cd /mnt/user/appdata/ipodsync/src && docker build -t ipodsync:local .
 docker run -d --name ipodsync --restart unless-stopped -p 8580:8580 \
   --cap-add SYS_RAWIO --cap-add SYS_ADMIN \
   --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-  --device-cgroup-rule='b *:* rmw' -v /dev:/dev \
+  --device-cgroup-rule='b *:* rmw' -v /dev:/dev -v /sys:/sys \
   -v /mnt/user/Music:/music:ro \
   -v /mnt/user/appdata/ipodsync/config:/config \
   ipodsync:local

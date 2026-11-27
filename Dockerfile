@@ -20,7 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #   - embeds cover art in transcoded m4a; preserves disc + total-track numbering
 #   - adds gpod-playlist (playlist CRUD + iTunes-compatible smart playlists)
 ARG GPOD_UTILS_REPO=https://github.com/d3vil-st/gpod-utils.git
-ARG GPOD_UTILS_REF=master
+# Pinned to a known-good tag, not master: later master commits broke the build (gpod-tag /
+# gpod-playlist fail to link the ffmpeg libs). v1.5.4 is what this project shipped on.
+ARG GPOD_UTILS_REF=v1.5.4
 RUN git clone --depth 1 --branch "${GPOD_UTILS_REF}" "${GPOD_UTILS_REPO}" /src/gpod-utils \
     && cd /src/gpod-utils \
     && grep -n "ITDB_IPOD_GENERATION_CLASSIC" src/lib/gpod-utils.c \

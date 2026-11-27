@@ -13,7 +13,7 @@
   <Category>MediaApp:Music</Category>
   <WebUI>http://[IP]:[PORT:8580]/</WebUI>
   <Icon>https://raw.githubusercontent.com/brighterrealities/iPodSync/main/webapp/static/icon.png</Icon>
-  <ExtraParams>--cap-add SYS_RAWIO --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --device-cgroup-rule='b *:* rmw' -v /dev:/dev</ExtraParams>
+  <ExtraParams>--cap-add SYS_RAWIO --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --device-cgroup-rule='b *:* rmw' -v /dev:/dev -v /sys:/sys</ExtraParams>
   <PostArgs/>
   <DateInstalled/>
   <Description>Direct iPod Classic sync: FLAC-&gt;ALAC transcode + iTunesDB write over USB, incremental, web UI.
